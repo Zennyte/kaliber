@@ -45,7 +45,7 @@ function scaleFace(size: number) {
 }
 
 const DOME_V = "varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}";
-const DOME_F = `varying vec3 d;uniform float mixv,t,alpha,bend;
+const DOME_F = `varying vec3 d;uniform float mixv,t,alpha,bend,dim;
 float h(float n){return fract(sin(n)*43758.5453);}
 float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h(i),h(i+1.),f);}
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -60,7 +60,7 @@ void main(){vec3 v=normalize(d);float y=v.y,a=atan(v.x,v.z);
  float aa=a+bend*.25;
  float m1=.055+.05*n1(aa*4.+3.)+.018*n1(aa*17.);float m2=.028+.034*n1(aa*7.+9.)+.010*n1(aa*31.);
  sky=mix(sky,vec3(.24,.29,.235),smoothstep(m1+.004,m1-.004,y));sky=mix(sky,vec3(.035,.062,.052),smoothstep(m2+.003,m2-.003,y));
- sky=pow(sky,vec3(1.45))*1.12;vec3 c=mix(room,sky,mixv);gl_FragColor=vec4(c,alpha);
+ sky=pow(sky,vec3(1.45))*1.12;room*=mix(1.,.035+.05*strip,dim);room+=vec3(.05,.085,.07)*dim*exp(-abs(y)*9.);vec3 c=mix(room,sky,mixv);gl_FragColor=vec4(c,alpha);
  #include <colorspace_fragment>
 }`;
 const BEND = "float bendX(float z){return bend*z*z*.0011;}float hill(float z){return sin(z*.012+dist*.012)*min(z*z*.00006,1.1)*.8;}";
@@ -155,7 +155,7 @@ export class Showroom {
 
   /** What the driver sees: first the showroom, then an evening road. */
   private buildWorld() {
-    this.dome = new T.Mesh(new T.SphereGeometry(200, 48, 32), new T.ShaderMaterial({ side: T.BackSide, transparent: true, depthWrite: false, toneMapped: false, uniforms: { mixv: { value: 0 }, t: { value: 0 }, alpha: { value: 0 }, bend: { value: 0 } }, vertexShader: DOME_V, fragmentShader: DOME_F }));
+    this.dome = new T.Mesh(new T.SphereGeometry(200, 48, 32), new T.ShaderMaterial({ side: T.BackSide, transparent: true, depthWrite: false, toneMapped: false, uniforms: { mixv: { value: 0 }, t: { value: 0 }, alpha: { value: 0 }, bend: { value: 0 }, dim: { value: 0 } }, vertexShader: DOME_V, fragmentShader: DOME_F }));
     this.dome.renderOrder = -10; this.dome.visible = false; this.scene.add(this.dome);
     const geo = new T.PlaneGeometry(120, 230, 40, 160); geo.rotateX(-Math.PI / 2); geo.translate(0, 0, 100); const un = { bend: { value: 0 }, dist: { value: 0 }, alpha: { value: 0 }, lamp: { value: 1 }, beam: { value: 1 } };
     this.roadM = new T.ShaderMaterial({ transparent: true, toneMapped: false, uniforms: un, vertexShader: ROAD_V, fragmentShader: ROAD_F }); const plane = new T.Mesh(geo, this.roadM); plane.frustumCulled = false; plane.renderOrder = -5; this.road.add(plane); this.road.visible = false;
@@ -243,7 +243,7 @@ export class Showroom {
     const top = 214, a = this.gas ? 34 * (1 - Math.pow(this.speed / top, 1.6)) : this.brake ? -78 : this.speed > 0 ? -5.5 : 0; this.speed = T.MathUtils.clamp(this.speed + a * dt, 0, top); if (!this.engine) this.speed = damp(this.speed, 0, 3, dt);
     this.dist += (this.speed / 3.6) * dt; const wantBend = Math.sin(this.dist * 0.0041) * 0.75 + Math.sin(this.dist * 0.0017 + 1) * 0.55; this.bend = damp(this.bend, wantBend * Math.min(1, this.speed / 40), 1.4, dt);
     const st = this.parts.InteriorSteeringCylinder; if (st) { st.userData.q ??= st.quaternion.clone(); st.quaternion.copy(st.userData.q).multiply(new T.Quaternion().setFromAxisAngle(V(0, 1, 0), 0.30 * T.MathUtils.smoothstep(this.go, 0.2, 0.6) + this.bend * 0.42 * (this.go > 0.5 ? 1 : 0))); }
-    const vis = this.go > 0.02; this.dome.visible = vis; const fade = T.MathUtils.smoothstep(this.go, 0.45, 0.8), u = this.dome.material.uniforms; u.alpha.value = fade; u.mixv.value = this.world; u.t.value += dt; u.bend.value += this.bend * this.speed * dt * 0.0006; this.dome.rotation.y = this.angle; this.dome.position.copy(this.cam.position); this.dome.position.y -= 0.35;
+    const vis = this.go > 0.02; this.dome.visible = vis; const fade = T.MathUtils.smoothstep(this.go, 0.45, 0.8), u = this.dome.material.uniforms; u.alpha.value = fade; u.mixv.value = this.world; u.dim.value = this.night; u.t.value += dt; u.bend.value += this.bend * this.speed * dt * 0.0006; this.dome.rotation.y = this.angle; this.dome.position.copy(this.cam.position); this.dome.position.y -= 0.35;
     this.road.visible = this.world > 0.01 && this.go > 0.5; this.road.rotation.y = this.angle; const w = this.roadM.uniforms; w.alpha.value = this.world; w.dist.value = this.dist; w.bend.value = this.bend; w.beam.value = this.light;
     const M = new T.Matrix4(); if (this.road.visible) {
       for (let i = 0; i < 44; i++) { const s = 9, z = (Math.floor(i / 2) + 1) * s - (this.dist % s) - 6, x = i % 2 ? 6.2 : -2.7; this.posts.setMatrixAt(i, M.makeTranslation(x, 0, z)); const near = this.light * T.MathUtils.smoothstep(z, 2, 14) * (1 - T.MathUtils.smoothstep(z, 90, 170)); this.cats.setMatrixAt(i, M.makeScale(near, near, near).setPosition(x, 0.74, z - 0.06)); }
@@ -256,7 +256,7 @@ export class Showroom {
   }
   private lighting() {
     const dark = Math.max(this.night, this.world), inside = T.MathUtils.smoothstep(this.go, 0.5, 0.95); this.scene.environment = dark > 0.5 ? this.nightEnv : this.dayEnv; const edge = Math.abs(dark - 0.5) * 2;
-    this.scene.environmentIntensity = (dark > 0.5 ? 1.0 : 1) * (0.35 + 0.65 * edge) * (inside > 0 && this.world > 0.5 ? 0.34 : 1); this.key.intensity = 1.1 * (1 - dark); this.cabin.intensity = inside * (1 - this.world) * 0.9 + inside * this.world * 0.10;
+    this.scene.environmentIntensity = (dark > 0.5 ? 1.0 : 1) * (0.35 + 0.65 * edge) * (inside > 0 && this.world > 0.5 ? 0.34 : 1); this.key.intensity = 1.1 * (1 - dark); this.cabin.intensity = inside * (1 - this.world) * (0.9 - 0.72 * this.night) + inside * this.world * 0.10;
     this.glow.intensity = inside * (0.05 + (this.engine ? 0.35 : 0)); this.floorM.uniforms.n.value = this.night * (1 - this.world); this.floorM.uniforms.a.value = 1 - inside * this.world; this.ringM.opacity = 0.35 + 0.6 * Math.max(this.night, 0.2);
     this.ringM.color.set("#ffffff").multiplyScalar(1 + this.night * 1.4); this.table.children.forEach((c) => { if (c !== this.car) c.visible = !(inside > 0.5 && this.world > 0.5); });
     for (const g of this.glass) { g.opacity = T.MathUtils.lerp(0.42, 0.05, inside); g.envMapIntensity = T.MathUtils.lerp(1.25, 0.12, inside); g.side = T.FrontSide; }
