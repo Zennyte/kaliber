@@ -1,0 +1,4 @@
+import { SMTPServer } from "smtp-server"; import { simpleParser } from "mailparser"; import http from "node:http"; import fs from "node:fs";
+fs.writeFileSync("log.jsonl",""); const put=(o)=>fs.appendFileSync("log.jsonl",JSON.stringify(o)+"\n"); const down=()=>fs.existsSync("down");
+new SMTPServer({ authOptional:false, allowInsecureAuth:true, hideSTARTTLS:true, onAuth:(a,s,cb)=>down()?cb(new Error("mail server is down")):cb(null,{user:a.username}), onData:(st,s,cb)=>simpleParser(st).then(m=>{put({ch:"email",to:m.to.text,subject:m.subject,text:m.text,html:m.html});cb()}) }).listen(2525,"127.0.0.1");
+http.createServer((q,r)=>{let b="";q.on("data",d=>b+=d).on("end",()=>{ if(down()){r.writeHead(500);return r.end("down")} put({ch:"whatsapp",url:q.url,body:JSON.parse(b)});r.writeHead(200,{"content-type":"application/json"});r.end('{"messages":[{"id":"x"}]}')})}).listen(2526,"127.0.0.1");
