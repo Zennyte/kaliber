@@ -173,7 +173,7 @@ export class Showroom {
   setLights(on: boolean) { this.lightTo = on ? 1 : 0; this.nudge(); }
   setNight(on: boolean) { this.nightTo = on ? 1 : 0; if (on) this.lightTo = 1; this.nudge(); }
   setView(v: View) { this.view = v; this.free = false; this.spin = 0; this.nudge(); }
-  resume() { this.free = false; this.view = "front"; this.spin = this.o.still ? 0 : 0.16; }
+  resume() { this.free = false; this.view = "front"; this.spin = this.o.still || this.lite ? 0 : 0.16; }
   enter() { if (this.mode !== "out" || !this.ready) return; this.grab(); this.setMode("moving"); this.goTo = 1; this.spin = 0; this.look.yaw = this.look.ty = 0; this.look.pitch = this.look.tp = -0.05; if (this.o.still) this.go = 0.999; this.nudge(); }
   leave() { if (this.mode !== "in") return; this.stopEngine(); this.setMode("moving"); this.goTo = 0; this.worldTo = 0; this.speed = 0; if (this.o.still) this.go = 0.001; this.nudge(); }
   startEngine(sound = true) { if (this.engine) return; this.engine = true; this.boot = 0; this.worldTo = 1; this.lightTo = 1; if (sound) this.startSound(); this.nudge(); }
@@ -192,9 +192,15 @@ export class Showroom {
   resize(w = this.canvas.clientWidth, h = this.canvas.clientHeight) { if (!w || !h) return; this.w = w; this.h = h; this.r.setPixelRatio(this.dpr); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.nudge(); }
   start() { if (this.on) return; this.on = true; this.last = 0; const f = (ms: number) => { if (!this.on) return; const dt = this.last ? Math.min(0.05, (ms - this.last) / 1000) : 0.016, raw = this.last ? ms - this.last : 16; this.last = ms; this.tune(raw); this.tick(dt); this.raf = requestAnimationFrame(f); }; this.raf = requestAnimationFrame(f); }
   stop() { this.on = false; cancelAnimationFrame(this.raf); if (this.audio) this.audio.g.gain.value = 0; }
-  private nudge() { if (!this.on && this.ready && !this.o.manual) requestAnimationFrame(() => !this.on && this.tick(0.016)); }
-  /** Slow graphics chip: fewer pixels, never a slideshow. */
-  private tune(ms: number) { if (ms > 34) this.slow += 1; else this.slow = Math.max(0, this.slow - 0.25); if (this.slow > 24 && this.dpr > 0.8) { this.dpr = Math.max(0.8, this.dpr * 0.8); this.slow = 0; this.resize(); } }
+  private lite = false; private dirty = 3; private drawn = "";
+  private nudge() { this.dirty = 3; if (!this.on && this.ready && !this.o.manual) requestAnimationFrame(() => !this.on && this.tick(0.016)); }
+  /** Slow graphics chip: first fewer pixels, then simpler paint and no idle turning, so nothing is drawn while nothing moves. */
+  private tune(ms: number) {
+    if (this.lite) return; if (ms > 34) this.slow += ms > 120 ? 6 : 1; else this.slow = Math.max(0, this.slow - 0.25); if (this.slow <= 24) return; this.slow = 0;
+    if (this.dpr > 0.85) { this.dpr = Math.max(0.8, this.dpr * 0.72); this.resize(); return; }
+    this.lite = true; if (this.mode === "out") this.spin = 0; for (const m of Object.values(this.mats)) { m.clearcoat = 0; m.sheen = 0; m.normalMap = null; m.needsUpdate = true; } this.nudge();
+  }
+  private still() { const n = (x: number) => x.toFixed(3), k = [this.angle, this.yaw, this.pitch, this.zoom, this.at.x, this.at.y, this.go, this.doors, this.light, this.night, this.world, this.dist, this.look.yaw, this.look.pitch, this.look.ty].map(n).join(); const same = k === this.drawn && this.dirty <= 0; this.drawn = k; this.dirty--; return same; }
 
   tick(dt: number, draw = true) {
     if (!this.ready) return;
@@ -212,7 +218,7 @@ export class Showroom {
     if (dr) { dr.userData.q ??= dr.quaternion.clone(); dr.quaternion.copy(dr.userData.q).premultiply(new T.Quaternion().setFromEuler(new T.Euler(-R * 0.16, R * 0.98, 0))); }
     this.light = damp(this.light, this.lightTo, 5, dt); this.night = damp(this.night, this.nightTo, 2.4, dt); this.world = damp(this.world, this.worldTo, 1.5, dt); if (Math.abs(this.world - this.worldTo) < 0.002) this.world = this.worldTo;
     this.place(narrow); this.drive(dt); this.lighting(); this.drawDash();
-    if (draw) this.r.render(this.scene, this.cam);
+    if (draw && !(this.lite && !this.engine && this.still())) this.r.render(this.scene, this.cam);
     if (this.o.onSpot) for (const k of Object.keys(SPOTS) as Spot[]) { const [p, n] = SPOTS[k], w = V(...(p as unknown as [number, number, number])).applyAxisAngle(V(0, 1, 0), this.angle), d = V(...(n as unknown as [number, number, number])).applyAxisAngle(V(0, 1, 0), this.angle), seen = this.mode === "out" && d.dot(this.cam.position.clone().sub(w).normalize()) > 0.18; w.project(this.cam); this.o.onSpot(k, (w.x * 0.5 + 0.5) * this.w, (0.5 - w.y * 0.5) * this.h, seen); }
     const deg = Math.round((((this.angle * 180) / Math.PI) % 360 + 360) % 360); if (deg !== this.lastDeg) { this.lastDeg = deg; this.o.onAngle?.(deg); }
   }
