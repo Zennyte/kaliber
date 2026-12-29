@@ -13,6 +13,18 @@ export type Opts = { url: string; still?: boolean; phone?: boolean; dpr?: number
 
 /** Points on the car that the page can pin a button to: position, and which way they face. */
 const SPOTS = { seat: [[0.98, 0.66, 0.12], [1, 0.1, 0]], wheel: [[1.1, 0.38, 1.49], [1, 0, 0.1]] } as const; export type Spot = keyof typeof SPOTS;
+/** Everything that belongs to one particular car. A different model needs its own numbers here, and nothing else in this file.
+ *  Metres, front towards +z, left side +x. `up` is the hinge axis in the door's own parent, leaning in a little so the door also rises. */
+const CAR = {
+  doors: [["BodyDoorLColor1", -1, [-0.1, 0, 1]], ["BodyDoorRColor1", 1, [0.1, 0, 1]]], swing: 1.12, out: 0.045,
+  wheels: ["WheelFrontL", "WheelFrontR", "WheelRearL", "WheelRearR"], steering: "InteriorSteeringCylinder",
+  seat: [0, 0.985, 0.3], stand: [3.15, 1.42, -1.25], step: [1.85, 1.3, -0.72], sill: [0.92, 1.06, -0.2],
+} as const;
+/** The way in, as parts of 0..1: walk up, door opens, step in and sit, door shuts. Leaving plays it backwards. */
+const WALK = [0, 0.3], OPEN = [0.16, 0.44], SIT = [0.4, 0.8], SHUT = [0.8, 0.96], T_IN = 6.2;
+const part = (x: number, [a, b]: number[]) => T.MathUtils.clamp((x - a) / (b - a), 0, 1);
+/** A door leaves the latch first, then swings and settles against its stop. */
+const swing = (k: number) => (k <= 0 ? 0 : k < 0.14 ? 0.05 * T.MathUtils.smoothstep(k, 0, 0.14) : 0.05 + 0.95 * (1 - Math.pow(1 - (k - 0.14) / 0.86, 3) * Math.cos((k - 0.14) * 2.6)));
 const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
 const ease = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -25,12 +37,12 @@ const VIEWS: Record<View, { yaw: number; pitch: number; zoom: number; at: [numbe
 function studio(r: T.WebGLRenderer, night: boolean) {
   const s = new T.Scene(), p = new T.PMREMGenerator(r), k = night ? 0.16 : 1;
   const room = new T.Mesh(new T.SphereGeometry(20, 32, 24), new T.ShaderMaterial({ side: T.BackSide, uniforms: { k: { value: k } }, vertexShader: "varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-    fragmentShader: "varying vec3 d;uniform float k;void main(){float h=d.y;vec3 c=mix(vec3(.30,.31,.31),vec3(.46,.47,.465),smoothstep(-.05,.5,h));c=mix(vec3(.42,.43,.42),c,smoothstep(-.35,-.02,h));c*=1.-.62*exp(-pow((h-.02)*9.,2.));gl_FragColor=vec4(c*k,1.);}" }));
+    fragmentShader: "varying vec3 d;uniform float k;void main(){float h=d.y;vec3 c=mix(vec3(.17,.175,.175),vec3(.40,.41,.405),smoothstep(-.02,.75,h));c=mix(vec3(.36,.37,.36),c,smoothstep(-.30,-.02,h));c*=1.-.86*exp(-pow((h-.03)*8.,2.));gl_FragColor=vec4(c*k,1.);}" }));
   s.add(room);
   const box = (w: number, h: number, pos: T.Vector3, i: number, tint = "#ffffff") => { const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(tint).multiplyScalar(i), side: T.DoubleSide })); m.position.copy(pos); m.lookAt(0, 0, 0); s.add(m); };
   if (night) { box(1.8, 14, V(-6, 8, 0), 7, "#e6f5ec"); box(1.8, 14, V(6, 8, 0), 7, "#e6f5ec"); box(0.7, 14, V(0, 11, 0), 6, "#e6f5ec"); box(11, 0.7, V(0, 3, -12), 5, "#ffdca4"); box(11, 0.6, V(0, 2.6, 12), 4, "#c6ecd9"); }
-  else { box(3.4, 15, V(-6.5, 9, 0), 5.5); box(3.4, 15, V(6.5, 9, 0), 5.5); box(1.4, 15, V(0, 11.5, 0), 7); box(12, 1.5, V(0, 4.5, 13), 2.6); box(12, 1.5, V(0, 4.5, -13), 2.6); }
-  const t = p.fromScene(s, night ? 0.02 : 0.012, 0.1, 60).texture; p.dispose(); return t;
+  else { box(2.6, 16, V(-6.5, 9, 0), 8.5); box(2.6, 16, V(6.5, 9, 0), 8.5); box(1.1, 16, V(0, 11.5, 0), 10); box(13, 0.9, V(0, 4.2, 13), 5); box(13, 0.9, V(0, 4.2, -13), 5); box(0.5, 9, V(-13, 3.4, 4), 3.4); box(0.5, 9, V(13, 3.4, 4), 3.4); }
+  const t = p.fromScene(s, night ? 0.012 : 0.004, 0.1, 60, { size: 512 }).texture; p.dispose(); return t;
 }
 
 /** The turntable's face: 360 marks, one per degree, like the scale on a measuring caliper. */
@@ -85,7 +97,7 @@ export class Showroom {
   mode: Mode = "out"; ready = false; angle = 0; speed = 0; engine = false; night = 0;
   private spin = 0.16; private drag = 0; private view: View = "front"; private yaw = VIEWS.front.yaw; private pitch = VIEWS.front.pitch; private zoom = 1; private at = V(0, 0.46, 0); private free = false;
   private look = { yaw: 0, pitch: -0.05, ty: 0, tp: -0.05 }; private go = 0; private goTo = 0; private from = { p: V(0, 0, 0), q: new T.Quaternion(), fov: 30 };
-  private doors = 0; private doorsTo = 0; private gas = false; private brake = false; private dist = 0; private world = 0; private worldTo = 0; private bend = 0; private light = 0; private lightTo = 0; private nightTo = 0; private boot = 0;
+  private doors = 0; private doorsTo = 0; private doorK = 0; private body?: T.Object3D; private sink = 0; private rock = 0; private rockV = 0; private lean = 0; private gas = false; private brake = false; private dist = 0; private world = 0; private worldTo = 0; private bend = 0; private light = 0; private lightTo = 0; private nightTo = 0; private boot = 0;
   private parts: Record<string, T.Object3D> = {}; private mats: Record<string, T.MeshPhysicalMaterial> = {}; private glass: T.MeshPhysicalMaterial[] = []; private dayEnv!: T.Texture; private nightEnv!: T.Texture;
   private dome!: T.Mesh<T.SphereGeometry, T.ShaderMaterial>; private roadM!: T.ShaderMaterial; private posts!: T.InstancedMesh; private lamps!: T.InstancedMesh; private heads!: T.InstancedMesh; private dash = document.createElement("canvas"); private dashT!: T.CanvasTexture; private dashKey = "";
   private sweep = new T.PointLight("#ffd3a6", 0, 9, 1.6); private glow = new T.PointLight("#8fd8b4", 0, 1.6, 2); private key = new T.DirectionalLight("#ffffff", 1.1); private cabin = new T.HemisphereLight("#ffffff", "#8d8f8c", 0); private ringM!: T.MeshBasicMaterial; private fader: T.Material[] = [];
@@ -107,7 +119,7 @@ export class Showroom {
       const src = m.material as T.MeshStandardMaterial, key = src.name;
       m.material = keep[key] ??= this.finish(src, key);
     });
-    this.mats = keep; g.scene.position.y = 0.0; this.car.add(g.scene); this.dashT = new T.CanvasTexture(this.dash); this.dash.width = 1024; this.dash.height = 256; this.dashT.flipY = false; this.dashT.colorSpace = T.SRGBColorSpace;
+    this.mats = keep; this.body = g.scene; this.car.add(g.scene); this.dashT = new T.CanvasTexture(this.dash); this.dash.width = 1024; this.dash.height = 256; this.dashT.flipY = false; this.dashT.colorSpace = T.SRGBColorSpace;
     if (keep.Dashboard) { keep.Dashboard.emissiveMap = this.dashT; keep.Dashboard.emissive.set("#ffffff"); }
     this.glow.position.set(0, 0.86, 1.18); this.car.add(this.glow, this.sweep);
     this.setPaint("green"); this.setTrim("cognac"); this.contactShadow(); this.drawDash(true); this.ready = true; this.resize(); this.tick(0);
@@ -115,7 +127,7 @@ export class Showroom {
   private finish(s: T.MeshStandardMaterial, name: string) {
     const m = new T.MeshPhysicalMaterial(); T.MeshStandardMaterial.prototype.copy.call(m, s); m.name = name; m.defines = { STANDARD: "", PHYSICAL: "" };
     if (name === "Glass") { m.transparent = true; m.color.set("#0d1512"); m.opacity = 0.42; m.roughness = 0.02; m.metalness = 0; m.depthWrite = false; m.envMapIntensity = 1.25; m.side = T.FrontSide; this.glass.push(m); }
-    else if (/^Paint 1/.test(name)) { m.clearcoat = 1; m.clearcoatRoughness = 0.03; m.roughness = 0.34; m.normalScale?.set(0.12, 0.12); m.envMapIntensity = 1.12; }
+    else if (/^Paint 1/.test(name)) { m.clearcoat = 1; m.clearcoatRoughness = 0.012; m.roughness = 0.3; m.normalMap = null; m.envMapIntensity = 1.1; this.flakes(m); }
     else if (/^Paint 2/.test(name)) { m.color.set("#101213"); m.clearcoat = 0.6; m.roughness = 0.4; m.metalness = 0.4; m.normalMap = null; }
     else if (/^Interior 3/.test(name)) { m.roughness = 0.55; m.sheen = 0.35; m.sheenRoughness = 0.5; m.normalScale?.set(0.55, 0.55); }
     else if (name === "Interior 1" || name === "Interior 2" || name === "Panel Sides" || name === "Panel") { m.color.set("#121415"); m.roughness = 0.62; m.emissiveMap = null; m.emissive.set(0); }
@@ -129,8 +141,41 @@ export class Showroom {
     return m;
   }
 
+  /** Metallic paint: tiny flakes under the lacquer that each catch the light at their own angle, and fade out with distance. */
+  private flakes(m: T.MeshPhysicalMaterial) {
+    m.onBeforeCompile = (h) => {
+      h.vertexShader = h.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vFl;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvFl=position;");
+      h.fragmentShader = h.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vFl;vec3 fl3(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.xxy+p.yxx)*p.zyx);}")
+        .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nvec3 flp=vFl*620.;float flw=length(fwidth(flp));vec3 flr=fl3(floor(flp))-.5;normal=normalize(normal+flr*.30*smoothstep(2.2,.35,flw));")
+        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.24,.5);");
+    };
+    m.customProgramCacheKey = () => "flakes";
+  }
+
+  /** The car seen from under the floor, laid softly over the polished turntable. */
+  private buildMirror(mat: T.MeshStandardMaterial) {
+    if (this.o.phone) return; const rt = new T.WebGLRenderTarget(8, 8, { type: T.HalfFloatType, samples: 2 }), cam = new T.PerspectiveCamera(), u = { map: { value: rt.texture }, res: { value: new T.Vector2(1, 1) }, k: { value: 0 } }; this.floorMirror = { rt, cam, u };
+    mat.onBeforeCompile = (h) => { h.uniforms.fmMap = u.map; h.uniforms.fmRes = u.res; h.uniforms.fmK = u.k;
+      h.fragmentShader = h.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D fmMap;uniform vec2 fmRes;uniform float fmK;")
+        .replace("#include <opaque_fragment>", "#include <opaque_fragment>\nif(fmK>.001){vec2 q=gl_FragCoord.xy/fmRes;vec4 m=vec4(0.);float ws=0.;for(int i=-3;i<=3;i++)for(int j=-3;j<=3;j++){float w=exp(-float(i*i+j*j)*.16);m+=texture2D(fmMap,q+vec2(float(i),float(j)*1.5)*.0022)*w;ws+=w;}m/=ws;float f=.16+.55*pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);gl_FragColor.rgb=mix(gl_FragColor.rgb,m.rgb/max(m.a,.001),clamp(m.a*f*fmK,0.,1.));}");
+    };
+  }
+  private floorMirror?: { rt: T.WebGLRenderTarget; cam: T.PerspectiveCamera; u: { map: { value: T.Texture }; res: { value: T.Vector2 }; k: { value: number } } };
+  private drawMirror() {
+    const f = this.floorMirror; if (!f) return; f.u.k.value = this.lite ? 0 : 1 - T.MathUtils.smoothstep(this.go, 0.45, 0.6); if (f.u.k.value < 0.002) return;
+    const size = this.r.getDrawingBufferSize(new T.Vector2()), k = 0.5; if (f.rt.width !== Math.round(size.x * k) || f.rt.height !== Math.round(size.y * k)) f.rt.setSize(Math.round(size.x * k), Math.round(size.y * k)); f.u.res.value.copy(size);
+    this.cam.updateMatrixWorld(); const flip = new T.Matrix4().makeScale(1, -1, 1); f.cam.projectionMatrix.copy(this.cam.projectionMatrix); f.cam.projectionMatrixInverse.copy(this.cam.projectionMatrixInverse); f.cam.matrixAutoUpdate = false; f.cam.matrixWorldAutoUpdate = false;
+    // mirror the world instead of the camera, so that triangles keep their front side
+    f.cam.matrixWorld.copy(this.cam.matrixWorld); f.cam.matrixWorldInverse.copy(this.cam.matrixWorldInverse);
+    const hid = this.scene.children.filter((x) => x !== this.table && !(x as T.Light).isLight && x.visible).concat(this.table.children.filter((x) => x !== this.car && x.visible)); hid.forEach((x) => (x.visible = false));
+    const au = this.table.matrixAutoUpdate; this.table.updateMatrix(); const keep = this.table.matrix.clone(); this.table.matrixAutoUpdate = false; this.table.matrix.premultiply(flip); this.table.matrixWorldNeedsUpdate = true;
+    const tm = this.r.toneMapping; this.r.toneMapping = T.NoToneMapping; this.r.setRenderTarget(f.rt); this.r.setClearColor(0, 0); this.r.clear(); this.r.render(this.scene, f.cam); this.r.setRenderTarget(null); this.r.toneMapping = tm;
+    this.table.matrix.copy(keep); this.table.matrixAutoUpdate = au; this.table.matrixWorldNeedsUpdate = true; hid.forEach((x) => (x.visible = true));
+  }
+
   private buildTable() {
-    const face = scaleFace(this.o.phone ? 1024 : 2048), disc = new T.Mesh(new T.CircleGeometry(3.02, 128), new T.MeshStandardMaterial({ map: face, metalness: 0.35, roughness: 0.42, envMapIntensity: 0.62 }));
+    const face = scaleFace(this.o.phone ? 1024 : 2048), disc = new T.Mesh(new T.CircleGeometry(3.02, 128), new T.MeshStandardMaterial({ map: face, metalness: 0.35, roughness: 0.36, envMapIntensity: 0.62 }));
+    this.buildMirror(disc.material);
     disc.rotation.x = -Math.PI / 2; disc.position.y = 0.001; this.table.add(disc);
     const side = new T.Mesh(new T.CylinderGeometry(3.02, 3.02, 0.075, 160, 1, true), new T.MeshStandardMaterial({ color: "#8d918f", metalness: 0.9, roughness: 0.25 })); side.position.y = -0.037; this.table.add(side);
     this.ringM = new T.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.95 }); const ring = new T.Mesh(new T.TorusGeometry(3.05, 0.011, 8, 200), this.ringM); ring.rotation.x = Math.PI / 2; ring.position.y = -0.066; this.scene.add(ring);
@@ -174,7 +219,7 @@ export class Showroom {
   setNight(on: boolean) { this.nightTo = on ? 1 : 0; if (on) this.lightTo = 1; this.nudge(); }
   setView(v: View) { this.view = v; this.free = false; this.spin = 0; this.nudge(); }
   resume() { this.free = false; this.view = "front"; this.spin = this.o.still || this.lite ? 0 : 0.16; }
-  enter() { if (this.mode !== "out" || !this.ready) return; this.grab(); this.setMode("moving"); this.goTo = 1; this.spin = 0; this.look.yaw = this.look.ty = 0; this.look.pitch = this.look.tp = -0.05; if (this.o.still) this.go = 0.999; this.nudge(); }
+  enter() { if (this.mode !== "out" || !this.ready) return; this.grab(); this.setMode("moving"); this.goTo = 1; this.spin = 0; this.look.yaw = this.look.ty = 0; this.look.pitch = this.look.tp = -0.05; if (this.o.still) this.go = 0.999; else this.click("open"); this.nudge(); }
   leave() { if (this.mode !== "in") return; this.stopEngine(); this.setMode("moving"); this.goTo = 0; this.worldTo = 0; this.speed = 0; if (this.o.still) this.go = 0.001; this.nudge(); }
   startEngine(sound = true) { if (this.engine) return; this.engine = true; this.boot = 0; this.worldTo = 1; this.lightTo = 1; if (sound) this.startSound(); this.nudge(); }
   stopEngine() { this.engine = false; this.gas = this.brake = false; this.worldTo = 0; this.lightTo = this.nightTo; this.stopSound(); this.nudge(); }
@@ -200,7 +245,7 @@ export class Showroom {
     if (this.dpr > 0.85) { this.dpr = Math.max(0.8, this.dpr * 0.72); this.resize(); return; }
     this.lite = true; if (this.mode === "out") this.spin = 0; for (const m of Object.values(this.mats)) { m.clearcoat = 0; m.sheen = 0; m.normalMap = null; m.needsUpdate = true; } this.nudge();
   }
-  private still() { const n = (x: number) => x.toFixed(3), k = [this.angle, this.yaw, this.pitch, this.zoom, this.at.x, this.at.y, this.go, this.doors, this.light, this.night, this.world, this.dist, this.look.yaw, this.look.pitch, this.look.ty].map(n).join(); const same = k === this.drawn && this.dirty <= 0; this.drawn = k; this.dirty--; return same; }
+  private still() { const n = (x: number) => x.toFixed(3), k = [this.angle, this.yaw, this.pitch, this.zoom, this.at.x, this.at.y, this.go, this.doors, this.sink, this.light, this.night, this.world, this.dist, this.look.yaw, this.look.pitch, this.look.ty].map(n).join(); const same = k === this.drawn && this.dirty <= 0; this.drawn = k; this.dirty--; return same; }
 
   tick(dt: number, draw = true) {
     if (!this.ready) return;
@@ -211,14 +256,24 @@ export class Showroom {
     this.table.rotation.y = this.angle;
     this.yaw = damp(this.yaw, v.yaw, 3.2, dt); if (!this.free) this.pitch = damp(this.pitch, v.pitch, 3.2, dt); this.zoom = damp(this.zoom, v.zoom, 3.2, dt); this.at.set(damp(this.at.x, v.at[0], 3.2, dt), damp(this.at.y, v.at[1], 3.2, dt), damp(this.at.z, v.at[2], 3.2, dt));
     // in and out of the car
-    if (this.go !== this.goTo) { const T_IN = 3.4; this.go = T.MathUtils.clamp(this.go + Math.sign(this.goTo - this.go) * (dt / T_IN), 0, 1); if (Math.abs(this.go - this.goTo) < 1e-4) { this.go = this.goTo; this.setMode(this.go ? "in" : "out"); if (!this.go) this.resume(); } }
-    const moving = this.go > 0 && this.go < 1, wantL = moving ? T.MathUtils.smoothstep(this.go, 0, 0.3) * (1 - T.MathUtils.smoothstep(this.go, 0.72, 0.98)) : 0;
-    this.doors = damp(this.doors, this.doorsTo, 3.4, dt); const L = Math.max(this.doors, wantL), R = this.doors, dl = this.parts.BodyDoorLColor1, dr = this.parts.BodyDoorRColor1;
-    if (dl) { dl.userData.q ??= dl.quaternion.clone(); dl.quaternion.copy(dl.userData.q).premultiply(new T.Quaternion().setFromEuler(new T.Euler(-L * 0.16, L * -0.98 * -1 * -1, 0))); }
-    if (dr) { dr.userData.q ??= dr.quaternion.clone(); dr.quaternion.copy(dr.userData.q).premultiply(new T.Quaternion().setFromEuler(new T.Euler(-R * 0.16, R * 0.98, 0))); }
+    if (this.go !== this.goTo) { this.go = T.MathUtils.clamp(this.go + Math.sign(this.goTo - this.go) * (dt / T_IN), 0, 1); if (Math.abs(this.go - this.goTo) < 1e-4) { this.go = this.goTo; this.setMode(this.go ? "in" : "out"); if (!this.go) this.resume(); } }
+    // the driver's door opens before you step in and shuts once you sit; a door left open by hand shuts too
+    const seated = part(this.go, SHUT), walkIn = this.go > 0 && this.go < 1 ? (this.go < SHUT[0] ? swing(part(this.go, OPEN)) : 1 - T.MathUtils.smoothstep(seated, 0, 1) * (0.75 + 0.25 * seated)) : 0;
+    this.doorK = T.MathUtils.clamp(this.doorK + Math.sign(this.doorsTo - this.doorK) * Math.min(Math.abs(this.doorsTo - this.doorK), dt / 1.25), 0, 1);
+    const open = this.doorsTo ? swing(this.doorK) : T.MathUtils.smoothstep(this.doorK, 0, 1), byHand = open * (1 - T.MathUtils.smoothstep(this.go, 0.02, 0.14)), kept = open * (this.go < OPEN[1] ? 1 : 0); this.doors = byHand;
+    CAR.doors.forEach(([name, side, up], n) => {
+      const d = this.parts[name], k = n === 0 ? Math.max(kept, walkIn) : byHand; if (!d) return; d.userData.q ??= d.quaternion.clone(); d.userData.p ??= d.position.clone();
+      d.quaternion.copy(d.userData.q).premultiply(new T.Quaternion().setFromAxisAngle(V(...(up as unknown as [number, number, number])).normalize(), side * CAR.swing * k)); d.position.copy(d.userData.p); d.position.x -= side * CAR.out * Math.min(1, k * 4);
+      const was = d.userData.k ?? 0; if (was <= 0.002 && k > 0.002) this.click("latch"); if (was > 0.012 && k <= 0.012) { this.click("shut"); this.rock += 0.55; } d.userData.k = k;
+    });
+    // springs: the body sinks when you sit down, rocks when the door shuts, squats and dives with the pedals
+    const load = T.MathUtils.smoothstep(this.go, SIT[1] - 0.1, SIT[1] + 0.02), wantY = -0.012 * load, acc = this.engine && this.speed > 0 ? (this.gas && this.speed < 205 ? 1 : this.brake ? -1.3 : 0) : 0;
+    this.rockV += ((wantY - this.sink) * 210 - this.rockV * 11 - this.rock * 1.1) * dt; this.rock = damp(this.rock, 0, 16, dt); this.sink += this.rockV * dt; this.lean = damp(this.lean, acc * -0.006, 3, dt);
+    if (this.body) { this.body.position.y = this.sink; this.body.rotation.x = this.lean; this.body.rotation.z = -0.004 * load * (1 - seated); }
+    CAR.wheels.forEach((name, n) => { const w = this.parts[name]; if (!w) return; w.userData.p ??= w.position.clone(); w.position.copy(w.userData.p); w.position.z -= this.sink; });
     this.light = damp(this.light, this.lightTo, 5, dt); this.night = damp(this.night, this.nightTo, 2.4, dt); this.world = damp(this.world, this.worldTo, 1.5, dt); if (Math.abs(this.world - this.worldTo) < 0.002) this.world = this.worldTo;
     this.place(narrow); this.drive(dt); this.lighting(); this.drawDash();
-    if (draw && !(this.lite && !this.engine && this.still())) this.r.render(this.scene, this.cam);
+    if (draw && !(this.lite && !this.engine && this.still())) { this.drawMirror(); this.r.render(this.scene, this.cam); }
     if (this.o.onSpot) for (const k of Object.keys(SPOTS) as Spot[]) { const [p, n] = SPOTS[k], w = V(...(p as unknown as [number, number, number])).applyAxisAngle(V(0, 1, 0), this.angle), d = V(...(n as unknown as [number, number, number])).applyAxisAngle(V(0, 1, 0), this.angle), seen = this.mode === "out" && d.dot(this.cam.position.clone().sub(w).normalize()) > 0.18; w.project(this.cam); this.o.onSpot(k, (w.x * 0.5 + 0.5) * this.w, (0.5 - w.y * 0.5) * this.h, seen); }
     const deg = Math.round((((this.angle * 180) / Math.PI) % 360 + 360) % 360); if (deg !== this.lastDeg) { this.lastDeg = deg; this.o.onAngle?.(deg); }
   }
@@ -228,28 +283,35 @@ export class Showroom {
     const e = this.go;
     if (e === 0) { this.cam.position.copy(out); this.cam.fov = fovOut; this.cam.lookAt(this.at); }
     else {
-      const seat = V(0, 0.985, 0.3), inW = (p: T.Vector3) => p.applyAxisAngle(V(0, 1, 0), this.angle);
+      const seat = V(...(CAR.seat as unknown as [number, number, number])), inW = (p: T.Vector3) => p.applyAxisAngle(V(0, 1, 0), this.angle);
       this.look.yaw += (this.look.ty - this.look.yaw) * 0.16; this.look.pitch += (this.look.tp - this.look.pitch) * 0.16;
       const dir = V(Math.sin(this.look.yaw) * Math.cos(this.look.pitch), Math.sin(this.look.pitch) - 0.07, Math.cos(this.look.yaw) * Math.cos(this.look.pitch)), head = seat.clone().add(V(Math.sin(this.look.yaw) * 0.07, 0, (Math.cos(this.look.yaw) - 1) * -0.03));
       const shake = this.speed / 220; head.y += Math.sin(this.dist * 1.7) * 0.0016 * shake; head.x += Math.sin(this.dist * 0.9) * 0.0012 * shake;
       const end = inW(head.clone()), endT = inW(head.clone().add(dir)), fovIn = narrow ? 84 : 66;
       if (e === 1) { this.cam.position.copy(end); this.cam.lookAt(endT); this.cam.fov = fovIn + this.speed * 0.03; }
       else {
-        const s = ease(e), a = this.goTo ? this.from.p : out, door = inW(V(2.35, 1.12, 0.62)), sill = inW(V(0.86, 0.98, 0.3)), curve = new T.CatmullRomCurve3([a, door, sill, end], false, "centripetal"); this.cam.position.copy(curve.getPoint(s));
-        const m = new T.Matrix4(), q0 = this.goTo ? this.from.q : new T.Quaternion().setFromRotationMatrix(m.lookAt(out, this.at, V(0, 1, 0))), mid = new T.Quaternion().setFromRotationMatrix(m.lookAt(this.cam.position, inW(V(0, 0.82, 0.75)), V(0, 1, 0))), q1 = new T.Quaternion().setFromRotationMatrix(m.lookAt(end, endT, V(0, 1, 0)));
-        const k1 = T.MathUtils.smoothstep(s, 0, 0.45), k2 = T.MathUtils.smoothstep(s, 0.62, 1); this.cam.quaternion.copy(q0.clone().slerp(mid, k1).slerp(q1, k2)); this.cam.fov = T.MathUtils.lerp(this.goTo ? this.from.fov : fovOut, fovIn, T.MathUtils.smoothstep(s, 0.2, 0.95));
+        const P = (p: readonly number[]) => inW(V(p[0], p[1], p[2])), a = this.goTo ? this.from.p : out, k1 = ease(part(e, WALK)), k2 = ease(part(e, SIT)), stand = P(CAR.stand);
+        // walk around the car, never through it: distance and angle move separately
+        const pa = Math.atan2(a.x, a.z); let pb = Math.atan2(stand.x, stand.z) - pa; pb = Math.atan2(Math.sin(pb), Math.cos(pb)); const ra = Math.hypot(a.x, a.z), rb = Math.hypot(stand.x, stand.z), an = pa + pb * k1, ra1 = T.MathUtils.lerp(ra, rb, k1);
+        const path = new T.CatmullRomCurve3([stand, P(CAR.step), P(CAR.sill), end], false, "centripetal"); if (k2 > 0) this.cam.position.copy(path.getPoint(k2)); else this.cam.position.set(Math.sin(an) * ra1, T.MathUtils.lerp(a.y, stand.y, k1), Math.cos(an) * ra1);
+        this.cam.position.y += Math.sin(part(e, [0, SIT[1]]) * Math.PI * 9) * 0.006 * Math.sin(part(e, [0, SIT[1]]) * Math.PI);
+        const m = new T.Matrix4(), rot = (p: T.Vector3, q: T.Vector3) => new T.Quaternion().setFromRotationMatrix(m.lookAt(p, q, V(0, 1, 0))), q0 = this.goTo ? this.from.q : rot(out, this.at), handle = rot(this.cam.position, inW(V(0.8, narrow ? 0.62 : 0.72, narrow ? 0.42 : 0.12))), wheel = rot(this.cam.position, inW(V(0.1, 0.72, 0.95))), q1 = rot(end, endT);
+        this.cam.quaternion.copy(q0.clone().slerp(handle, T.MathUtils.smoothstep(k1, 0, 0.9)).slerp(wheel, T.MathUtils.smoothstep(k2, 0.15, 0.62)).slerp(q1, T.MathUtils.smoothstep(k2, 0.6, 1)));
+        // glance at the door as it shuts
+        const gl = Math.sin(part(e, [SHUT[0] - 0.02, 0.995]) * Math.PI); if (gl > 0) this.cam.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(V(0, 1, 0), 0.95 * gl * gl));
+        this.cam.fov = T.MathUtils.lerp(T.MathUtils.lerp(this.goTo ? this.from.fov : fovOut, narrow ? 72 : 44, k1), fovIn, k2);
       }
     }
     // the car sits a little above the middle, so the controls have room below it
-    const up = (narrow ? -0.085 : 0.085) * (1 - T.MathUtils.smoothstep(e, 0.1, 0.6)); if (up) this.cam.setViewOffset(this.w, this.h, 0, up * this.h, this.w, this.h); else this.cam.clearViewOffset();
+    const up = (narrow ? -0.085 : 0.085) * (1 - T.MathUtils.smoothstep(e, 0.05, 0.3)); if (up) this.cam.setViewOffset(this.w, this.h, 0, up * this.h, this.w, this.h); else this.cam.clearViewOffset();
     this.cam.updateProjectionMatrix();
   }
   private drive(dt: number) {
     if (this.engine) this.boot = Math.min(3, this.boot + dt);
     const top = 214, a = this.gas ? 34 * (1 - Math.pow(this.speed / top, 1.6)) : this.brake ? -78 : this.speed > 0 ? -5.5 : 0; this.speed = T.MathUtils.clamp(this.speed + a * dt, 0, top); if (!this.engine) this.speed = damp(this.speed, 0, 3, dt);
     this.dist += (this.speed / 3.6) * dt; const wantBend = Math.sin(this.dist * 0.0041) * 0.75 + Math.sin(this.dist * 0.0017 + 1) * 0.55; this.bend = damp(this.bend, wantBend * Math.min(1, this.speed / 40), 1.4, dt);
-    const st = this.parts.InteriorSteeringCylinder; if (st) { st.userData.q ??= st.quaternion.clone(); st.quaternion.copy(st.userData.q).multiply(new T.Quaternion().setFromAxisAngle(V(0, 1, 0), 0.30 * T.MathUtils.smoothstep(this.go, 0.2, 0.6) + this.bend * 0.42 * (this.go > 0.5 ? 1 : 0))); }
-    const vis = this.go > 0.02; this.dome.visible = vis; const fade = T.MathUtils.smoothstep(this.go, 0.45, 0.8), u = this.dome.material.uniforms; u.alpha.value = fade; u.mixv.value = this.world; u.dim.value = this.night; u.t.value += dt; u.bend.value += this.bend * this.speed * dt * 0.0006; this.dome.rotation.y = this.angle; this.dome.position.copy(this.cam.position); this.dome.position.y -= 0.35;
+    const st = this.parts[CAR.steering]; if (st) { st.userData.q ??= st.quaternion.clone(); st.quaternion.copy(st.userData.q).multiply(new T.Quaternion().setFromAxisAngle(V(0, 1, 0), 0.30 * T.MathUtils.smoothstep(this.go, 0.45, 0.8) + this.bend * 0.42 * (this.go > 0.5 ? 1 : 0))); }
+    const vis = this.go > 0.3; this.dome.visible = vis; const fade = T.MathUtils.smoothstep(this.go, 0.5, 0.74), u = this.dome.material.uniforms; u.alpha.value = fade; u.mixv.value = this.world; u.dim.value = this.night; u.t.value += dt; u.bend.value += this.bend * this.speed * dt * 0.0006; this.dome.rotation.y = this.angle; this.dome.position.copy(this.cam.position); this.dome.position.y -= 0.35;
     this.road.visible = this.world > 0.01 && this.go > 0.5; this.road.rotation.y = this.angle; const w = this.roadM.uniforms; w.alpha.value = this.world; w.dist.value = this.dist; w.bend.value = this.bend; w.beam.value = this.light;
     const M = new T.Matrix4(); if (this.road.visible) {
       for (let i = 0; i < 44; i++) { const s = 9, z = (Math.floor(i / 2) + 1) * s - (this.dist % s) - 6, x = i % 2 ? 6.2 : -2.7; this.posts.setMatrixAt(i, M.makeTranslation(x, 0, z)); const near = this.light * T.MathUtils.smoothstep(z, 2, 14) * (1 - T.MathUtils.smoothstep(z, 90, 170)); this.cats.setMatrixAt(i, M.makeScale(near, near, near).setPosition(x, 0.74, z - 0.06)); }
@@ -261,7 +323,7 @@ export class Showroom {
     const kmh = Math.round(this.speed); if (kmh !== this.lastKmh) { this.lastKmh = kmh; this.o.onSpeed?.(kmh); } this.sound();
   }
   private lighting() {
-    const dark = Math.max(this.night, this.world), inside = T.MathUtils.smoothstep(this.go, 0.5, 0.95); this.scene.environment = dark > 0.5 ? this.nightEnv : this.dayEnv; const edge = Math.abs(dark - 0.5) * 2;
+    const dark = Math.max(this.night, this.world), inside = T.MathUtils.smoothstep(this.go, 0.55, 0.8); this.scene.environment = dark > 0.5 ? this.nightEnv : this.dayEnv; const edge = Math.abs(dark - 0.5) * 2;
     this.scene.environmentIntensity = (dark > 0.5 ? 1.0 : 1) * (0.35 + 0.65 * edge) * (inside > 0 && this.world > 0.5 ? 0.34 : 1); this.key.intensity = 1.1 * (1 - dark); this.cabin.intensity = inside * (1 - this.world) * (0.9 - 0.72 * this.night) + inside * this.world * 0.10;
     this.glow.intensity = inside * (0.05 + (this.engine ? 0.35 : 0)); this.floorM.uniforms.n.value = this.night * (1 - this.world); this.floorM.uniforms.a.value = 1 - inside * this.world; this.ringM.opacity = 0.35 + 0.6 * Math.max(this.night, 0.2);
     this.ringM.color.set("#ffffff").multiplyScalar(1 + this.night * 1.4); this.table.children.forEach((c) => { if (c !== this.car) c.visible = !(inside > 0.5 && this.world > 0.5); });
@@ -283,6 +345,16 @@ export class Showroom {
   }
 
   // ---------- sound: made here, nothing to download ----------
+  /** Latch and door: short knocks through a low filter, like a heavy door in a quiet room. */
+  private click(kind: "open" | "latch" | "shut") {
+    if (this.muted || this.o.still || this.o.manual) return;
+    try { if (kind === "open") { this.knocks ??= new AudioContext(); void this.knocks.resume(); return; } const c = this.knocks; if (!c) return; const now = c.currentTime + 0.01, out = c.createGain(); out.gain.value = 0.5; out.connect(c.destination);
+      const hit = (t: number, hz: number, len: number, v: number) => { const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(hz * 1.7, t); o.frequency.exponentialRampToValueAtTime(hz, t + 0.03); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(g).connect(out); o.start(t); o.stop(t + len + 0.02); };
+      const air = (t: number, hz: number, len: number, v: number) => { const b = c.createBuffer(1, Math.ceil(c.sampleRate * len), c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3); const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = b; f.type = "lowpass"; f.frequency.value = hz; g.gain.value = v; s.connect(f).connect(g).connect(out); s.start(t); };
+      if (kind === "latch") { air(now, 1700, 0.035, 0.35); hit(now, 210, 0.05, 0.16); air(now + 0.055, 1200, 0.05, 0.25); } else { hit(now, 62, 0.24, 0.85); hit(now, 118, 0.12, 0.32); air(now, 640, 0.1, 0.55); air(now + 0.045, 1500, 0.03, 0.16); }
+    } catch { /* no sound is fine */ }
+  }
+  private knocks?: AudioContext;
   private startSound() {
     try { const c = new AudioContext(), g = c.createGain(), f = c.createBiquadFilter(), o: OscillatorNode[] = []; g.gain.value = 0; f.type = "lowpass"; f.frequency.value = 400; f.connect(g).connect(c.destination);
       for (const [k, type, v] of [[1, "sawtooth", 0.35], [1.5, "triangle", 0.4], [2, "sawtooth", 0.16], [0.5, "sine", 0.55]] as const) { const q = c.createOscillator(), w = c.createGain(); q.type = type; q.frequency.value = 60 * k; w.gain.value = v; q.connect(w).connect(f); q.start(); o.push(q); }
@@ -293,5 +365,5 @@ export class Showroom {
     const a = this.audio; if (!a) return; const gear = Math.min(6, Math.floor(this.speed / 32)), inG = this.speed / 32 - gear, blip = this.boot < 0.9 ? Math.sin((this.boot / 0.9) * Math.PI) * 0.8 : 0, rpm = 46 + (this.speed < 1 ? 0 : 26 + inG * 58) + blip * 70, k = [1, 1.5, 2, 0.5], now = a.c.currentTime;
     a.o.forEach((q, i) => q.frequency.setTargetAtTime(rpm * k[i], now, 0.06)); a.f.frequency.setTargetAtTime(260 + rpm * 5 + (this.gas ? 520 : 0), now, 0.08); a.n.gain.setTargetAtTime(Math.min(0.5, this.speed / 260), now, 0.2); a.g.gain.setTargetAtTime(this.muted ? 0 : 0.05 + (this.gas ? 0.05 : 0) + blip * 0.03, now, 0.08);
   }
-  dispose() { this.stop(); this.stopSound(); this.scene.traverse((o) => { const m = o as T.Mesh; m.geometry?.dispose(); const a = m.material as T.Material | T.Material[]; (Array.isArray(a) ? a : a ? [a] : []).forEach((x) => { for (const v of Object.values(x)) if (v instanceof T.Texture) v.dispose(); x.dispose(); }); }); this.shadowT?.dispose(); this.dayEnv.dispose(); this.nightEnv.dispose(); this.r.dispose(); }
+  dispose() { this.stop(); this.stopSound(); this.knocks?.close().catch(() => {}); this.floorMirror?.rt.dispose(); this.scene.traverse((o) => { const m = o as T.Mesh; m.geometry?.dispose(); const a = m.material as T.Material | T.Material[]; (Array.isArray(a) ? a : a ? [a] : []).forEach((x) => { for (const v of Object.values(x)) if (v instanceof T.Texture) v.dispose(); x.dispose(); }); }); this.shadowT?.dispose(); this.dayEnv.dispose(); this.nightEnv.dispose(); this.r.dispose(); }
 }
