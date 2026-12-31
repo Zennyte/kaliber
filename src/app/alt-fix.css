@@ -1,0 +1,7 @@
+html[data-mode=alt] .btn-main { background: #7fe0b2; color: #06130d; } html[data-mode=alt] .btn-main:hover:not(:disabled) { background: #a5efcb; }
+html[data-mode=alt] .show.night { --fg: #eef3f0; }
+html[data-mode=alt]:has(.show.night) header.home:not(.solid) { color: #EEF3F0; }
+html[data-mode=alt] header .nav { color: inherit !important; --ink: #eef3f0; --mark: #9FF0C8; } html[data-mode=alt] header.home:not(.solid) { color: #EEF3F0; }
+html[data-mode=alt] .dark { color: #E9EFEB; } html[data-mode=alt] footer { color: #B5C1BB; --mark: #9FF0C8; } html[data-mode=alt] figcaption { color: #fff; }
+html[data-mode=alt] .show.night { color: #EEF3F0; --ink: #EEF3F0; --fg: #EEF3F0; --soft: #B9C5BF; }
+html[data-mode=alt] header::before { background: rgb(18 23 21 / .84); border-color: rgb(255 255 255 / .1); } html[data-mode=alt] .nav-mobile { background: #161b19; color: #eef3f0; }
