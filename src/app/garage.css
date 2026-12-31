@@ -28,3 +28,7 @@ html[data-car] .dash, html[data-car] header.kt { visibility: hidden; opacity: 0;
 .demo-bar, html[data-mode=alt] .demo-bar { background: #060908; color: #cfd9d4; } .gr-list button { opacity: .74; text-shadow: 0 2px 20px rgb(6 10 8 / .7); } @media (min-width: 1021px) { .show-note { max-width: 21vw; } .show-text h1 + p { bottom: 142px; } .show-cta { bottom: 78px; } }
 @media (max-width: 1020px) { .dock { right: auto; left: auto; bottom: auto; margin: 26px 18px 0; } .show-cta { flex-wrap: wrap; } }
 @media (max-width: 400px) { .dash > a:not(.dash-go) { font-size: 11.500px; letter-spacing: -.02em; } .dash-go { width: 68px; height: 68px; } }
+
+/* small phones: the notice stays on one line, so nothing under it moves */
+@media (max-width: 460px) { .demo-bar { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: min(13px, 3.350vw); padding-inline: 8px; } }
+@media (max-width: 380px) { .dash .dash-go { font-size: 9.500px; letter-spacing: -.01em; } }
