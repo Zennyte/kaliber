@@ -39,6 +39,8 @@ export function Showroom({ lang, title, lead, note, credit }: { lang: Lang; titl
     const vis = () => { const r = room.current; if (!r?.ready || r.o.still) return; if (document.hidden) r.stop(); else r.start(); }; document.addEventListener("visibilitychange", vis);
     return () => { if (typeof idle === "function") cancelIdleCallback(id); else clearTimeout(id); ro.disconnect(); io.disconnect(); document.removeEventListener("visibilitychange", vis); room.current?.dispose(); room.current = null; document.documentElement.removeAttribute("data-car"); };
   }, [boot]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { setNight(document.documentElement.dataset.mode === "alt"); }, []);
   const leave = useCallback(() => { room.current?.leave(); setEngine(false); setGas(false); }, []);
   useEffect(() => { const h = document.documentElement; if (mode === "out") h.removeAttribute("data-car"); else h.setAttribute("data-car", mode); if (mode !== "out") scrollTo({ top: 0, behavior: "instant" }); }, [mode]);
   useEffect(() => {
