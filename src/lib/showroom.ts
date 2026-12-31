@@ -94,6 +94,8 @@ export class Showroom {
 
   constructor(public canvas: HTMLCanvasElement, public o: Opts) {
     this.r = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance", preserveDrawingBuffer: !!o.keep });
+    // a computer without a graphics chip would draw this car on its processor: it gets the photograph instead (?gl=1 draws it anyway)
+    const gc = this.r.getContext(), ri = gc.getExtension("WEBGL_debug_renderer_info"); if (ri && !o.keep && !/[?&]gl=1/.test(location.search) && /swiftshader|llvmpipe|softpipe|basic render/i.test(String(gc.getParameter(ri.UNMASKED_RENDERER_WEBGL)))) { this.r.dispose(); throw new Error("no graphics chip"); }
     this.r.toneMapping = T.ACESFilmicToneMapping; this.r.toneMappingExposure = 0.92; this.dpr = o.dpr ?? Math.min(devicePixelRatio || 1, o.phone ? 1.75 : 2);
     this.dayEnv = studio(this.r, false); this.nightEnv = studio(this.r, true); this.scene.environment = this.dayEnv;
     this.table.add(this.car); this.scene.add(this.table, this.road, this.key, this.cabin); this.key.position.set(2.5, 6, 3); this.buildTable(); this.buildWorld();
